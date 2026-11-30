@@ -13,6 +13,16 @@ add_executable(udp_node
 )
 target_compile_features(udp_node PRIVATE cxx_std_17)
 ament_target_dependencies(udp_node rclcpp ament_index_cpp geometry_msgs humanoid_interfaces)
-install(TARGETS udp_node DESTINATION lib/${PROJECT_NAME})
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
+add_executable(udp_gui
+  src/udp_gui.cpp
+  src/udp_node.cpp
+  src/udp_sender.cpp
+  src/udp_receiver.cpp
+)
+target_compile_features(udp_gui PRIVATE cxx_std_17)
+ament_target_dependencies(udp_gui rclcpp ament_index_cpp geometry_msgs humanoid_interfaces)
+target_link_libraries(udp_gui Qt6::Widgets Qt6::Network)
+install(TARGETS udp_node udp_gui DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
 ament_package()

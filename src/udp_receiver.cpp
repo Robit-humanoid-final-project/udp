@@ -39,5 +39,7 @@ void UdpNode::receive() {
     msg.sub_state = sub_state;
     msg.pass_count = passes;
     peer_data_publisher_->publish(msg);
+    last_received_.assign(buffer, bytes_received);
+    ++received_count_;
   }
 }

@@ -12,6 +12,7 @@
 | 파일 | 역할 |
 |---|---|
 | `src/main.cpp` | YAML 경로를 지정하고 ROS 2와 노드를 실행 |
+| `src/udp_gui.cpp` | Qt GUI를 구성하고 통신 설정, 시작 및 종료, 실시간 송수신 데이터 표시를 담당 |
 | `src/udp_node.hpp` | 노드가 사용하는 소켓, 함수, 토픽을 선언 |
 | `src/udp_node.cpp` | 포트를 열고 송신 콜백과 수신 타이머를 연결|
 | `src/udp_sender.cpp` | 내 팀 데이터를 문자열로 변환해 상대에게 송신|
@@ -36,53 +37,56 @@ udp_node:
     peer_port: 5100
 ```
 
-한 컴퓨터에서 테스트할 때는 위 설정을 그대로 사용한다.
-
-두 로봇이 통신할 때는 각 로봇의 peer_ip에 상대 로봇의 Wi-Fi IP를 입력한다. peer_port는 상대 로봇의 local_port와 맞춘다.
 
 ## 빌드 및 실행 
 
 각 NUC의 `~/colcon_ws/src`에 `udp`와 `TeamData.msg`가 포함된 `humanoid_interfaces` 패키지가 있어야 한다.
 
+### Qt 개발 라이브러리 설치
+
+최초 실행 시에만 설치한다
+
+```bash
+sudo apt install qt6-base-dev
+```
+
+### 패키지 빌드 및 GUI 실행
+
 ```bash
 cd ~/colcon_ws &&
 source /opt/ros/jazzy/setup.bash &&
 colcon build --packages-up-to udp &&
 source ~/colcon_ws/install/setup.bash &&
-ros2 run udp udp_node
+ros2 run udp udp_gui
 ```
 
-## 컴퓨터 한대에서 테스트
-
-config/udp.yaml에서 peer_ip를 127.0.0.1로 설정하고 local_port와 peer_port를 같은 값으로 맞춘다. 
-
-127.0.0.1은 현재 컴퓨터 자신을 가리킨다. 
-
-NUC 두 대에서 테스트할 때는 각 NUC의 peer_ip에 상대 NUC의 Wi-Fi IP를 입력하고, peer_port를 상대의 local_port와 맞춘다.
+## 컴퓨터 한 대에서 테스트
 
 ### 터미널 1
 
-위의 ‘빌드 및 실행’ 명령을 실행하고 노드를 켜 둔다.
+UDP GUI를 실행한다.
 
 ```bash
 cd ~/colcon_ws &&
 source /opt/ros/jazzy/setup.bash &&
 colcon build --packages-up-to udp &&
 source ~/colcon_ws/install/setup.bash &&
-ros2 run udp udp_node
+ros2 run udp udp_gui
 ```
 
-### 터미널 2
+GUI에서 다음과 같이 설정한다.
 
-수신 대기 
+| 항목 | 설정값 |
+|---|---|
+| 내 포트	| 5100 |
+| 상대 IP |	127.0.0.1 또는 내 IP |
+| 상대 포트 |	5100 |
 
-```bash
-source ~/colcon_ws/install/setup.bash
-ros2 topic echo /Team2Data
-```
-### 터미널 3
+설정 후 통신 시작 버튼을 누른다.
 
-테스트 메세지 발행 
+### 터미널 2 
+
+테스트 메시지를 발행한다.
 
 ```bash
 source ~/colcon_ws/install/setup.bash
@@ -90,58 +94,49 @@ ros2 topic pub --once /TeamData humanoid_interfaces/msg/TeamData \
   '{robot_id: 1, robot_x: 1.25, ball_detected: true}'
 ```
 
-터미널 2의 /Team2Data 출력에 TeamData.msg형식으로 표시되면 한 컴퓨터에서 ROS 2 토픽 입력 → UDP 송수신 → ROS 2 토픽 출력까지 확인한 것이다.
+GUI의 송신 및 수신 영역에 동일한 데이터가 표시되면 정상적으로 UDP 통신이 이루어진 것이다.
 
-## 두 컴퓨터에서 테스트 
+## 두 컴퓨터에서 테스트
 
-### 1. 각 NUC에서 Wi-Fi IP 확인 후 config/udp.yaml 수정
+### 1. 네트워크 연결
 
-```bash
-ip -br -4 addr
-```
+두 NUC를 동일한 Wi-Fi에 연결한다.
 
-와이파이가 같은지 확인한다. 
+### 2. GUI 실행 및 통신 설정
 
-yaml에 작성시에 자신의 IP가 아닌 상대방 눅의 IP를 적어야한다.
-
-포트번호는 같아도 상관없다.
-
-터미널에서 ip -br -4 addr를 치면 다음과 같은형식으로 나온다.
-
-```bash
-lo               UNKNOWN        127.0.0.1/8 
-wlp0s20f3        UP             172.100.3.33/21 
-```
-
-여기서 172.100.3.33이 자신 IP이고 전송하고자 하는 컴퓨터에서 이를 yaml에 입력하면 된다.
-
-첫번째 줄과 '/' 뒤에있는 숫자는 무시한다.
-
-
-### 2. 터미널 1
-
-각 NUC의 터미널 1에서 노드를 실행한다.
+각 NUC에서 UDP GUI를 실행한다.
 
 ```bash
 cd ~/colcon_ws &&
 source /opt/ros/jazzy/setup.bash &&
 colcon build --packages-up-to udp &&
 source ~/colcon_ws/install/setup.bash &&
-ros2 run udp udp_node
+ros2 run udp udp_gui
 ```
 
-### 3. 터미널 2
+GUI에 자동으로 표시되는 내 IP를 확인하고 상대 NUC의 IP를 입력한다.
 
-각 NUC의 터미널 2에서 수신을 기다린다.
+설정 예시는 다음과 같다.
 
-```bash
-source ~/colcon_ws/install/setup.bash
-ros2 topic echo /Team2Data
-```
+| 항목 | NUC 1 | NUC 2 |
+|---|---|---|
+| 내 IP |	172.100.1.97 | 172.100.3.33 |
+| 내 포트 |	5100 | 5100 |
+| 상대 IP | 172.100.3.33 | 172.100.1.97 |
+| 상대 포트 | 5100 | 5100 |
 
-### 4. 터미널 3
 
-테스트 메세지를 보낸다. 어떤 NUC에 있는 터미널 3에 입력하든 상관없다 
+상대 IP에는 상대방 NUC의 IP를 입력한다.
+
+상대 포트는 상대방 NUC의 내 포트와 일치해야 한다.
+
+동일한 포트 번호를 사용해도 된다.
+
+설정이 완료되면 두 NUC에서 모두 통신 시작 버튼을 누른다.
+
+### 3. 테스트 메시지 발행
+
+NUC 1 또는 NUC 2의 새로운 터미널에서 테스트 메시지를 발행한다.
 
 ```bash
 source ~/colcon_ws/install/setup.bash
@@ -149,4 +144,6 @@ ros2 topic pub --once /TeamData humanoid_interfaces/msg/TeamData \
   '{robot_id: 1, robot_x: 1.25, ball_detected: true}'
 ```
 
-터미널 2의 /Team2Data 출력에 TeamData.msg형식으로 표시되면 두 컴퓨터에서 ROS 2 토픽 입력 → UDP 송수신 → ROS 2 토픽 출력까지 확인한 것이다.
+## 참고 
+
+Qt GUI로 실행할 경우 YAML에 작성된 값은 초기 설정값으로 사용되며, GUI에서 상대 IP와 포트 번호를 직접 변경할 수 있다. GUI에서 변경한 값은 YAML 파일에 저장되지 않는다.

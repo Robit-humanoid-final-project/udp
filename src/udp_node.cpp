@@ -5,7 +5,7 @@
 #include <system_error>
 
 // 상대 NUC의 주소와 내 수신 포트를 설정하고, ROS 2 토픽과 UDP 수신 타이머를 준비한다.
-UdpNode::UdpNode() : Node("udp_node") {
+UdpNode::UdpNode(const rclcpp::NodeOptions &options) : Node("udp_node", options) {
   if (socket_.fd < 0) {
     throw std::system_error(errno, std::generic_category(), "socket");
   }

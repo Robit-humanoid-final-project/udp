@@ -19,5 +19,8 @@ void UdpNode::send(const TeamData &msg) {
   if (sendto(socket_.fd, packet.data(), packet.size(), 0,
              reinterpret_cast<const sockaddr *>(&peer_address_), sizeof(peer_address_)) < 0) {
     RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "UDP send failed");
+  } else {
+    last_sent_ = packet;
+    ++sent_count_;
   }
 }

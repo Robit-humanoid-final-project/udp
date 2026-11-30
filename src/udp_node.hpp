@@ -21,12 +21,20 @@ struct Socket {
 
 class UdpNode : public rclcpp::Node {
 public:
-  UdpNode();
+  explicit UdpNode(const rclcpp::NodeOptions &options = rclcpp::NodeOptions());
+  const std::string &lastSent() const { return last_sent_; }
+  const std::string &lastReceived() const { return last_received_; }
+  uint64_t sentCount() const { return sent_count_; }
+  uint64_t receivedCount() const { return received_count_; }
 
 private:
   void send(const TeamData &msg);
   void receive();
 
+  std::string last_sent_;
+  std::string last_received_;
+  uint64_t sent_count_ = 0;
+  uint64_t received_count_ = 0;
   Socket socket_;
   sockaddr_in peer_address_{};
   rclcpp::Publisher<TeamData>::SharedPtr peer_data_publisher_;
