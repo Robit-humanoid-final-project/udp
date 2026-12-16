@@ -12,6 +12,7 @@ add_executable(udp_node
   src/udp_receiver.cpp
 )
 target_compile_features(udp_node PRIVATE cxx_std_17)
+target_include_directories(udp_node PRIVATE include)
 ament_target_dependencies(udp_node rclcpp ament_index_cpp geometry_msgs humanoid_interfaces)
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 add_executable(udp_gui
@@ -21,6 +22,7 @@ add_executable(udp_gui
   src/udp_receiver.cpp
 )
 target_compile_features(udp_gui PRIVATE cxx_std_17)
+target_include_directories(udp_gui PRIVATE include)
 ament_target_dependencies(udp_gui rclcpp ament_index_cpp geometry_msgs humanoid_interfaces)
 target_link_libraries(udp_gui Qt6::Widgets Qt6::Network)
 install(TARGETS udp_node udp_gui DESTINATION lib/${PROJECT_NAME})

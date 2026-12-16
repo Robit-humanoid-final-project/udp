@@ -13,7 +13,7 @@
 |---|---|
 | `src/main.cpp` | YAML 경로를 지정하고 ROS 2와 노드를 실행 |
 | `src/udp_gui.cpp` | Qt GUI를 구성하고 통신 설정, 시작 및 종료, 실시간 송수신 데이터 표시를 담당 |
-| `src/udp_node.hpp` | 노드가 사용하는 소켓, 함수, 토픽을 선언 |
+| `include/udp/udp_node.hpp` | 노드가 사용하는 소켓, 함수, 토픽을 선언 |
 | `src/udp_node.cpp` | 포트를 열고 송신 콜백과 수신 타이머를 연결|
 | `src/udp_sender.cpp` | 내 팀 데이터를 문자열로 변환해 상대에게 송신|
 | `src/udp_receiver.cpp` | 상대 패킷을 확인하고 팀 메시지로 복원해 수신 |
