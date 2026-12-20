@@ -53,7 +53,9 @@ static QString formatPacket(const std::string &packet)
   const QStringList names = {
     "robot_id", "main_state", "sub_state", "pass_count",
     "robot_x", "robot_y", "robot_theta", "ball_detected",
-    "ball_x", "ball_y", "ball_dist"
+    "ball_x", "ball_y", "ball_dist", "coordination_valid", "kicker_id",
+    "kick_origin_x", "kick_origin_y", "receive_target_valid",
+    "receive_target_x", "receive_target_y", "penalty_active"
   };
   if (values.size() != names.size() + 1) {
     return QString::fromStdString(packet);

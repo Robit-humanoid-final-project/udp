@@ -9,12 +9,15 @@
 void UdpNode::send(const TeamData &msg) {
   std::ostringstream out;
   out.imbue(std::locale::classic());
-  out << "TEAM1 " << static_cast<unsigned>(msg.robot_id) << ' '
+  out << "TEAM3 " << static_cast<unsigned>(msg.robot_id) << ' '
       << static_cast<unsigned>(msg.main_state) << ' ' << static_cast<unsigned>(msg.sub_state)
       << ' ' << static_cast<unsigned>(msg.pass_count)
       << std::setprecision(std::numeric_limits<float>::max_digits10)
       << ' ' << msg.robot_x << ' ' << msg.robot_y << ' ' << msg.robot_theta
-      << ' ' << msg.ball_detected << ' ' << msg.ball_x << ' ' << msg.ball_y << ' ' << msg.ball_dist;
+      << ' ' << msg.ball_detected << ' ' << msg.ball_x << ' ' << msg.ball_y << ' ' << msg.ball_dist
+      << ' ' << msg.coordination_valid << ' ' << static_cast<unsigned>(msg.kicker_id)
+      << ' ' << msg.kick_origin_x << ' ' << msg.kick_origin_y << ' ' << msg.receive_target_valid
+      << ' ' << msg.receive_target_x << ' ' << msg.receive_target_y << ' ' << msg.penalty_active;
   const auto packet = out.str();
   if (sendto(socket_.fd, packet.data(), packet.size(), 0,
              reinterpret_cast<const sockaddr *>(&peer_address_), sizeof(peer_address_)) < 0) {
