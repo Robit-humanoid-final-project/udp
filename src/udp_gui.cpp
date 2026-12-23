@@ -149,7 +149,7 @@ int main(int argc, char **argv)
     peerPort->setEnabled(!running);
   };
 
-  QObject::connect(start, &QPushButton::clicked, [&] {
+  const auto startCommunication = [&] {
     try {
       rclcpp::NodeOptions options;
       options.parameter_overrides({
@@ -170,7 +170,8 @@ int main(int argc, char **argv)
       node.reset();
       status->setText(QStringLiteral("실행 실패: ") + error.what());
     }
-  });
+  };
+  QObject::connect(start, &QPushButton::clicked, startCommunication);
 
   const auto stopCommunication = [&] {
     if (node) {
@@ -213,6 +214,7 @@ int main(int argc, char **argv)
   ipTimer.start(2000);
 
   window.show();
+  startCommunication();
   const int result = app.exec();
   rosTimer.stop();
   stopCommunication();
