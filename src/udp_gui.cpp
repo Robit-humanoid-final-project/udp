@@ -83,7 +83,7 @@ int main(int argc, char **argv)
   QApplication app(argc, argv);
   QWidget window;
   window.setWindowTitle("ROBIT UDP Monitor");
-  window.resize(780, 680);
+  window.resize(780, 720);
 
   auto *layout = new QVBoxLayout(&window);
   auto *settings = new QGroupBox("통신 설정");
