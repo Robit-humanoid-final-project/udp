@@ -1,0 +1,503 @@
+#!/usr/bin/env python3
+"""Mirror six existing ROBIT windows without starting or stopping ROS nodes."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+from PyQt5.QtCore import Qt, QTimer, QSize
+
+from PyQt5.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout,
+    QLabel, QPushButton, QSplitter, QScrollArea, QShortcut, QSizePolicy)
+
+APPS = [
+    ("GameController", "gamecontroller"),
+    ("IMU", "ebimu"),
+    ("Localization", "localization"),
+    ("Navigation", "robit_navigation"),
+    ("UDP", "udp"),
+    ("Vision", "robot_vision"),
+]
+
+
+def native_pixels():
+    # XCB uses physical pixels. Do not apply the desktop scale twice across
+    # the Qt5 host, Qt6 localization and Python navigation processes.
+    os.environ.pop("QT_SCREEN_SCALE_FACTORS", None)
+    os.environ.pop("QT_DEVICE_PIXEL_RATIO", None)
+    os.environ.update(QT_AUTO_SCREEN_SCALE_FACTOR="0", QT_ENABLE_HIGHDPI_SCALING="0",
+                      QT_SCALE_FACTOR="1", QT_FONT_DPI="96")
+    QApplication.setAttribute(Qt.AA_DisableHighDpiScaling)
+
+
+def xprop(*args):
+    return subprocess.run(["xprop", *args], env=dict(os.environ, LC_ALL="C"),
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          text=True, errors="replace", timeout=1).stdout
+
+
+def clients():
+    raw = xprop("-root", "_NET_CLIENT_LIST")
+    if "window id" not in raw:
+        raise RuntimeError("X11 창 목록을 읽지 못했습니다. Ubuntu on Xorg에서 실행하세요.")
+    return set(re.findall(r"0x[0-9a-fA-F]+", raw))
+
+
+def owner(wid):
+    info = xprop("-id", wid, "_NET_WM_PID", "_NET_WM_WINDOW_TYPE", "WM_TRANSIENT_FOR")
+    match = re.search(r"_NET_WM_PID.*?= (\d+)", info)
+    if not match or re.search(r"TRANSIENT_FOR.*window id|TYPE_(DIALOG|SPLASH|UTILITY|MENU)", info):
+        return None
+    return int(match[1])
+
+
+class XTree:
+    """Use a separate XCB connection so stale window IDs cannot abort Qt."""
+    def __init__(self):
+        import ctypes as c
+        self.c = c
+        self.lib = c.CDLL("libxcb.so.1")
+        ptr, u = c.c_void_p, c.c_uint32
+        def bind(name, result, *args):
+            fn = getattr(self.lib, "xcb_" + name)
+            fn.restype, fn.argtypes = result, [ptr, *args]
+            return fn
+        self.conn = bind("connect", ptr, ptr)(None, None)
+        if bind("connection_has_error", c.c_int)(self.conn):
+            raise RuntimeError("X11 연결 실패")
+        self.geometry = bind("get_geometry", u, u)
+        self.geometry_reply = bind("get_geometry_reply", ptr, u, ptr)
+        self.free = c.CDLL(None).free
+        self.free.argtypes = [ptr]
+        self.free.restype = None
+
+    def dimensions(self, wid):
+        reply = self.geometry_reply(self.conn, self.geometry(self.conn, wid), None)
+        if not reply:
+            return QSize()
+        try:
+            # xcb_get_geometry_reply_t: width/height follow root and x/y.
+            return QSize(*((self.c.c_uint16 * 2).from_address(reply + 16)))
+        finally:
+            self.free(reply)
+
+class TeamScreen(XTree):
+    """Read mapped windows through XComposite without taking ownership."""
+    def __init__(self):
+        super().__init__()
+        c = self.c
+        self.composite = c.CDLL("libxcb-composite.so.0")
+        ptr, u = c.c_void_p, c.c_uint32
+
+        def fn(lib, name, result, *args):
+            f = getattr(lib, "xcb_" + name)
+            f.argtypes, f.restype = [ptr, *args], result
+            return f
+
+        self.alloc = fn(self.lib, "generate_id", u)
+        self.release = fn(self.lib, "free_pixmap", u, u)
+        self.check = fn(self.lib, "request_check", ptr, u)
+        self.name_pixmap = fn(self.composite, "composite_name_window_pixmap_checked", u, u, u)
+        version = fn(self.composite, "composite_query_version", u, u, u)
+        reply = fn(self.composite, "composite_query_version_reply", ptr, u, ptr)
+        info = reply(self.conn, version(self.conn, 0, 4), None)
+        if not info:
+            raise RuntimeError("XComposite 지원이 필요합니다.")
+        self.free(info)
+        self.get = fn(self.lib, "get_image", u, c.c_uint8, u, c.c_int16, c.c_int16,
+                      c.c_uint16, c.c_uint16, u)
+        self.result = fn(self.lib, "get_image_reply", ptr, u, ptr)
+
+    def frame(self, wid, pkg):
+        from PyQt5.QtGui import QImage
+        size = self.dimensions(wid)
+        if size.isEmpty():
+            return None
+        width, height = size.width(), size.height()
+        y = 0
+        if pkg == "localization":
+            # Original Localization.ui puts a 1100 x 800 pitch at (0, 0).
+            width, height = min(width, 1100), min(height, 800)
+        elif pkg == "udp" and height > 330:
+            # Default udp_gui: settings, button row, then two packet columns.
+            y = 214
+            height -= y
+        pix = self.alloc(self.conn)
+        err = self.check(self.conn, self.name_pixmap(self.conn, wid, pix))
+        if err:
+            self.free(err)
+            return None
+        cookie = self.get(self.conn, 2, pix, 0, y, width, height, 0xffffffff)
+        self.release(self.conn, pix)
+        reply = self.result(self.conn, cookie, None)
+        if not reply:
+            return None
+        try:
+            if self.c.c_uint32.from_address(reply+4).value != width*height:
+                return None
+            data = self.c.string_at(reply+32, width*height*4)
+            return QImage(data, width, height, QImage.Format_RGB32).copy()
+        finally:
+            self.free(reply)
+
+
+def team_package(pid, title):
+    try:
+        proc = Path("/proc") / str(pid)
+        if proc.stat().st_uid != os.getuid():
+            return None
+        names = {Path(os.fsdecode(a)).name for a in (proc/"cmdline").read_bytes().split(b"\0")[:3]}
+    except OSError:
+        return None
+    rules = [
+        ("udp", {"udp_gui"}, "ROBIT UDP Monitor"),
+        ("ebimu", {"ebimu"}, "ROBIT IMU"),
+        ("localization", {"localization", "MyProject"}, "MainWindow"),
+        ("gamecontroller", {"gamecontroller_app"}, "ROBOCUP GAMECONTROLLER"),
+        ("robit_navigation", {"nav_gui_node"}, "Navigation ("),
+        ("robot_vision", {"camera_node", "corrected_camera.py", "camera_node.py"}, "Robot Vision"),
+    ]
+    for pkg, binaries, prefix in rules:
+        if names & binaries and " ".join(title.split()).startswith(prefix):
+            return pkg
+    return None
+
+
+def team_windows():
+    found = {}
+    for wid in clients():
+        pid = owner(wid)
+        if not pid:
+            continue
+        info = xprop("-id", wid, "_NET_WM_NAME", "WM_NAME")
+        match = re.search(r'= "([^"]+)"', info)
+        if match:
+            pkg = team_package(pid, match[1])
+            if pkg:
+                found.setdefault(pkg, []).append(int(wid, 16))
+    return found
+
+
+CONTROL_PACKAGES = {"gamecontroller", "ebimu"}
+
+
+class WindowDock:
+    """Temporarily parent a live Qt client to a scrollable native viewport."""
+    def __init__(self, screen):
+        import ctypes as c
+        self.screen = screen
+        self.c = c
+        ptr, u = c.c_void_p, c.c_uint32
+        # The save set must belong to the connection that owns the Qt viewport.
+        self.qt = c.CDLL("libQt5X11Extras.so.5")
+        connection = getattr(self.qt, "_ZN8QX11Info10connectionEv")
+        connection.restype = ptr
+        self.conn = connection()
+        if not self.conn:
+            raise RuntimeError("Qt X11 연결을 찾지 못했습니다.")
+
+        def fn(name, result, *args):
+            f = getattr(screen.lib, "xcb_" + name)
+            f.argtypes = [ptr, *args]
+            f.restype = result
+            return f
+
+        self.save = fn("change_save_set_checked", u, c.c_uint8, u)
+        self.unmap = fn("unmap_window_checked", u, u)
+        self.show = fn("map_window_checked", u, u)
+        self.move = fn("reparent_window_checked", u, u, u, c.c_int16, c.c_int16)
+        self.query = fn("query_tree", u, u)
+        self.reply = fn("query_tree_reply", ptr, u, ptr)
+        self.translate = fn("translate_coordinates", u, u, u, c.c_int16, c.c_int16)
+        self.coords = fn("translate_coordinates_reply", ptr, u, ptr)
+        self.root = None
+        self.saved = False
+
+    def checked(self, request, *args):
+        error = self.screen.check(self.conn, request(self.conn, *args))
+        if error:
+            code = self.c.c_uint8.from_address(error+1).value
+            self.screen.free(error)
+            raise RuntimeError(f"X11 오류 {code}")
+
+    def tree(self):
+        reply = self.reply(self.conn, self.query(self.conn, self.wid), None)
+        if not reply:
+            return None, None
+        try:
+            return tuple((self.c.c_uint32 * 2).from_address(reply+8))
+        finally:
+            self.screen.free(reply)
+
+    def prepare(self, wid):
+        self.wid = wid
+        self.root, _ = self.tree()
+        if not self.root:
+            raise RuntimeError("원본 창이 닫혔습니다.")
+        pos = self.coords(self.conn, self.translate(self.conn, wid, self.root, 0, 0), None)
+        if not pos:
+            raise RuntimeError("원본 창 위치 확인 실패")
+        try:
+            self.position = tuple((self.c.c_int16 * 2).from_address(pos+12))
+        finally:
+            self.screen.free(pos)
+        self.checked(self.save, 0, wid)
+        self.saved = True
+        self.checked(self.unmap, wid)
+
+    def attach(self, target):
+        self.target = target
+        self.checked(self.move, self.wid, target, 0, 0)
+        self.checked(self.show, self.wid)
+        if self.tree()[1] != target:
+            raise RuntimeError("원본 창 연결 실패")
+
+    def restore(self):
+        if not self.saved:
+            return
+        root, parent = self.tree()
+        if root:
+            if parent == getattr(self, "target", None):
+                self.checked(self.unmap, self.wid)
+                self.checked(self.move, self.wid, root, *self.position)
+            self.checked(self.show, self.wid)
+            self.checked(self.save, 1, self.wid)
+        self.saved = False
+
+
+class Title(QLabel):
+    def mouseDoubleClickEvent(self, event):
+        self.toggle()
+
+
+class Panel(QWidget):
+    def __init__(self, host, spec):
+        super().__init__()
+        self.host, self.spec = host, spec
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(2, 2, 2, 2)
+        bar = QHBoxLayout()
+        title = Title(spec[0])
+        title.toggle = lambda: host.zoom(self)
+        bar.addWidget(title, 1)
+        self.source = None
+        self.dock = None
+        self.indicator = None
+        if spec[1] in CONTROL_PACKAGES:
+            self.indicator = QLabel("연결 대기")
+            self.indicator.setStyleSheet("color:#ffc477")
+            bar.addWidget(self.indicator)
+        else:
+            original = QPushButton("원본 열기")
+            original.clicked.connect(self.activate_source)
+            bar.addWidget(original)
+        self.expand = QPushButton("확대")
+        self.expand.clicked.connect(title.toggle)
+        bar.addWidget(self.expand)
+        if spec[1] == "robot_vision":
+            run = QPushButton("창 다시 찾기")
+            run.setToolTip(run.text()+" (Ctrl+Shift+R)")
+            run.clicked.connect(host.refresh)
+            bar.addWidget(run)
+        layout.addLayout(bar)
+        self.area = QScrollArea()
+        self.area.setWidgetResizable(True)
+        layout.addWidget(self.area)
+        self.message("창 검색 중")
+
+    def auto_connect(self):
+        if self.dock:
+            return
+        pkg = self.spec[1]
+        if pkg not in CONTROL_PACKAGES or not self.source:
+            return
+        try:
+            size = self.host.x11.dimensions(self.source)
+            if size.isEmpty():
+                return
+            self.dock = WindowDock(self.host.x11)
+            self.dock.prepare(self.source)
+            self.indicator.setText("연결 중")
+            surface = QWidget()
+            surface.setAttribute(Qt.WA_NativeWindow)
+            surface.setFixedSize(size)
+            self.area.setAlignment(Qt.AlignCenter)
+            self.area.setWidget(surface)
+            surface.show()
+            QApplication.sync()
+            active = self.dock
+            QTimer.singleShot(220, lambda: self.connect_control(active))
+        except (RuntimeError, OSError, AttributeError, subprocess.TimeoutExpired) as exc:
+            print(exc, file=sys.stderr)
+            self.release_control()
+            self.indicator.setText("연결 재시도 대기")
+
+    def connect_control(self, active):
+        if self.dock is not active:
+            return
+        try:
+            active.attach(int(self.area.widget().winId()))
+            self.indicator.setText("직접 조작 중")
+        except RuntimeError as exc:
+            print(exc, file=sys.stderr)
+            self.release_control()
+
+    def release_control(self):
+        if not self.dock:
+            return True
+        try:
+            self.dock.restore()
+        except RuntimeError as exc:
+            if self.dock.tree()[0]:
+                print("원본 창 복원 실패", exc, file=sys.stderr)
+                self.indicator.setText("복원 실패")
+                return False
+        self.dock = None
+        self.source = None
+        self.indicator.setText("연결 대기")
+        self.message("창 검색 중")
+        return True
+
+    def activate_source(self):
+        if self.source:
+            from PyQt5.QtGui import QWindow
+            window = QWindow.fromWinId(self.source)
+            if window:
+                window.requestActivate()
+
+    def mirror(self):
+        if self.dock:
+            if hasattr(self.dock, "target") and self.dock.tree()[1] != self.dock.target:
+                self.release_control()
+            return
+        if not self.source or not self.isVisible():
+            return
+        from PyQt5.QtGui import QPixmap
+        frame = self.host.x11.frame(self.source, self.spec[1])
+        label = self.area.widget()
+        if frame is None:
+            label.setText("원본 창의 최소화를 해제하세요 · XComposite 필요")
+            return
+        label.setPixmap(QPixmap.fromImage(frame).scaled(
+            label.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def message(self, text):
+        label = QLabel(text)
+        label.setWordWrap(True)
+        label.setAlignment(Qt.AlignCenter)
+        label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.area.setWidget(label)
+
+class Split(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.next_scan = 0
+        self.setWindowTitle("ROBIT | Team Monitor")
+        self.setStyleSheet("QWidget{background:#101923;color:#e3edf5;font-size:14px}"
+                           "QPushButton{background:#244056;padding:5px;border-radius:4px}"
+                           "QPushButton:hover{background:#116f75} QPushButton:disabled{color:#8495a3}"
+                           "QScrollArea{border:1px solid #304357} QSplitter::handle{background:#344654}")
+        self.focused = None
+        layout = QVBoxLayout(self)
+        self.run_shortcut = QShortcut("Ctrl+Shift+R", self)
+        self.run_shortcut.activated.connect(self.refresh)
+        self.row = QSplitter(Qt.Horizontal)
+        layout.addWidget(self.row)
+        self.panels = [Panel(self, spec) for spec in APPS]
+        left = QSplitter(Qt.Vertical)
+        right = QSplitter(Qt.Vertical)
+        lower = QSplitter(Qt.Horizontal)
+        upper = QSplitter(Qt.Horizontal)
+        self.columns = [left, right, upper, lower]
+        for split, children, sizes in [
+            (self.row, [left, right], [480, 1550]),
+            (left, self.panels[:2], [400, 600]),
+            (right, [upper, lower], [590, 410]),
+            (upper, [self.panels[2], self.panels[5]], [850, 690]),
+            (lower, self.panels[3:5], [760, 786]),
+        ]:
+            for child in children:
+                split.addWidget(child)
+            split.setChildrenCollapsible(False)
+            split.setSizes(sizes)
+        self.panels[4].area.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+        lower.setStretchFactor(0, 1)
+        lower.setStretchFactor(1, 0)
+        QTimer.singleShot(150, self.initial_sizes)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.poll)
+        self.timer.start(125)
+
+    def initial_sizes(self):
+        lower = self.columns[-1]
+        udp = self.panels[4]
+        width = 780 + udp.layout().contentsMargins().left()*2 + 2*udp.area.frameWidth()
+        lower.setSizes([max(1, lower.width()-lower.handleWidth()-width), width])
+
+    def zoom(self, panel):
+        if not self.focused:
+            self.saved = [s.saveState() for s in [self.row]+self.columns]
+        self.focused = None if self.focused else panel
+        for p in self.panels:
+            p.setVisible(not self.focused or p is self.focused)
+            p.expand.setText("복원" if p is self.focused else "확대")
+        for col in self.columns:
+            col.setVisible(not self.focused or col.isAncestorOf(panel))
+        if not self.focused:
+            for s, state in zip([self.row]+self.columns, self.saved):
+                s.restoreState(state)
+
+    def release_all(self):
+        return all([panel.release_control() for panel in self.panels])
+
+    def closeEvent(self, event):
+        if self.release_all():
+            self.timer.stop()
+            event.accept()
+        else:
+            event.ignore()
+
+    def refresh(self):
+        self.next_scan = 0
+
+    def poll(self):
+        if time.monotonic() >= self.next_scan:
+            try:
+                windows = team_windows()
+            except (RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
+                print(exc, file=sys.stderr)
+                windows = {}
+            for panel in self.panels:
+                if panel.dock:
+                    continue
+                ids = windows.get(panel.spec[1], [])
+                panel.source = ids[0] if len(ids) == 1 else None
+                if panel.indicator is not None and panel.source:
+                    panel.auto_connect()
+                if not panel.source:
+                    panel.area.widget().setText("원본 창 대기 중" if not ids else "동일한 창이 여러 개입니다")
+            self.next_scan = time.monotonic()+4
+        for panel in self.panels:
+            panel.mirror()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--team", action="store_true", help=argparse.SUPPRESS)
+    parser.parse_args()
+    if not shutil.which("xprop") or not os.getenv("DISPLAY"):
+        sys.exit("X11 및 x11-utils가 필요합니다.")
+    try:
+        clients()
+    except (RuntimeError, subprocess.TimeoutExpired) as exc:
+        sys.exit(str(exc))
+    native_pixels()
+    app = QApplication([sys.argv[0], "-platform", "xcb"])
+    window = Split()
+    window.x11 = TeamScreen()
+    app.aboutToQuit.connect(window.release_all)
+    window.showMaximized()
+    sys.exit(app.exec_())
