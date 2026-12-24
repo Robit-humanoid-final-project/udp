@@ -27,6 +27,7 @@ void UdpNode::receive() {
     in.imbue(std::locale::classic());
     std::string tag, extra;
     TeamData msg;
+    msg.pass_kick_elapsed = -1.0f;
     unsigned id, main_state, sub_state, passes, kicker_id;
     bool parsed = static_cast<bool>(
         in >> tag >> id >> main_state >> sub_state >> passes
@@ -37,6 +38,10 @@ void UdpNode::receive() {
     in >> std::ws;
     if (parsed && in.peek() != std::char_traits<char>::eof()) {
       parsed = static_cast<bool>(in >> msg.pass_landing_valid >> msg.pass_landing_x >> msg.pass_landing_y);
+    }
+    in >> std::ws;
+    if (parsed && in.peek() != std::char_traits<char>::eof()) {
+      parsed = static_cast<bool>(in >> msg.pass_kick_elapsed);
     }
     const bool valid_packet =
         parsed && tag == "TEAM3" && !(in >> extra) && (id == 1 || id == 2) && main_state <= 4 &&
@@ -50,7 +55,8 @@ void UdpNode::receive() {
          (msg.coordination_valid && std::isfinite(msg.receive_target_x) &&
           std::isfinite(msg.receive_target_y))) &&
         (!msg.pass_landing_valid ||
-         (msg.receive_target_valid && std::isfinite(msg.pass_landing_x) && std::isfinite(msg.pass_landing_y)));
+         (msg.receive_target_valid && std::isfinite(msg.pass_landing_x) && std::isfinite(msg.pass_landing_y))) &&
+        std::isfinite(msg.pass_kick_elapsed) && msg.pass_kick_elapsed >= -1.0f;
     if (!valid_packet) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "Rejected malformed or incompatible UDP packet");
       continue;

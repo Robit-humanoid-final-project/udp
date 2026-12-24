@@ -57,8 +57,11 @@ static QString formatPacket(const std::string &packet)
     "kick_origin_x", "kick_origin_y", "receive_target_valid",
     "receive_target_x", "receive_target_y", "penalty_active"
   };
-  if (values.size() == names.size() + 4) {
+  if (values.size() >= names.size() + 4) {
     names.append({"pass_landing_valid", "pass_landing_x", "pass_landing_y"});
+  }
+  if (values.size() == names.size() + 2) {
+    names.append("pass_kick_elapsed");
   }
   if (values.size() != names.size() + 1) {
     return QString::fromStdString(packet);

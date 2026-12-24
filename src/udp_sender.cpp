@@ -19,7 +19,8 @@ void UdpNode::send(const TeamData &msg) {
       << ' ' << msg.kick_origin_x << ' ' << msg.kick_origin_y << ' ' << msg.receive_target_valid
       << ' ' << msg.receive_target_x << ' ' << msg.receive_target_y << ' ' << msg.penalty_active
       << ' ' << msg.pass_landing_valid << ' ' << (msg.pass_landing_valid ? msg.pass_landing_x : 0.0f)
-      << ' ' << (msg.pass_landing_valid ? msg.pass_landing_y : 0.0f);
+      << ' ' << (msg.pass_landing_valid ? msg.pass_landing_y : 0.0f)
+      << ' ' << (msg.pass_kick_elapsed >= 0.0f ? msg.pass_kick_elapsed : -1.0f);
   const auto packet = out.str();
   if (sendto(socket_.fd, packet.data(), packet.size(), 0,
              reinterpret_cast<const sockaddr *>(&peer_address_), sizeof(peer_address_)) < 0) {
